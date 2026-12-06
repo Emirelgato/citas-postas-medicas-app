@@ -87,11 +87,7 @@ public class PortalController : Controller
     {
         ViewData["Title"] = "Reservar cita";
 
-        var horario = await _context.HorariosMedicos.AsNoTracking()
-            .Include(h => h.Medico)
-            .ThenInclude(m => m.Especialidad)
-            .Include(h => h.Turno)
-            .FirstOrDefaultAsync(h => h.IdHorarioMedico == idHorarioMedico);
+        var horario = await ObtenerHorarioConDetalleAsync(idHorarioMedico);
 
         if (horario is null)
         {
@@ -135,11 +131,7 @@ public class PortalController : Controller
     {
         ViewData["Title"] = "Reservar cita";
 
-        var horario = await _context.HorariosMedicos.AsNoTracking()
-            .Include(h => h.Medico)
-            .ThenInclude(m => m.Especialidad)
-            .Include(h => h.Turno)
-            .FirstOrDefaultAsync(h => h.IdHorarioMedico == model.IdHorarioMedico);
+        var horario = await ObtenerHorarioConDetalleAsync(model.IdHorarioMedico);
 
         if (horario is null)
         {
@@ -315,6 +307,15 @@ public class PortalController : Controller
             TempData["Error"] = resultado.MensajeError;
 
         return RedirectToAction(nameof(MisCitas));
+    }
+
+    private async Task<HorarioMedico?> ObtenerHorarioConDetalleAsync(int idHorarioMedico)
+    {
+        return await _context.HorariosMedicos.AsNoTracking()
+            .Include(h => h.Medico)
+            .ThenInclude(m => m!.Especialidad)
+            .Include(h => h.Turno)
+            .FirstOrDefaultAsync(h => h.IdHorarioMedico == idHorarioMedico);
     }
 
     private int? GetUsuarioId()
