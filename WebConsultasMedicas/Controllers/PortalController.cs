@@ -4,9 +4,8 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using System.Security.Claims;
 using WebConsultasMedicas.Data;
-using WebConsultasMedicas.Hubs;
 using WebConsultasMedicas.Models;
-using Microsoft.AspNetCore.SignalR;
+using WebConsultasMedicas.Services;
 
 namespace WebConsultasMedicas.Controllers;
 
@@ -14,12 +13,12 @@ namespace WebConsultasMedicas.Controllers;
 public class PortalController : Controller
 {
     private readonly ApplicationDbContext _context;
-    private readonly IHubContext<CitasHub> _hub;
+    private readonly ICitaMedicaService _citaService;
 
-    public PortalController(ApplicationDbContext context, IHubContext<CitasHub> hub)
+    public PortalController(ApplicationDbContext context, ICitaMedicaService citaService)
     {
         _context = context;
-        _hub = hub;
+        _citaService = citaService;
     }
 
     // Método paja para buscar a los doctores por especialidad o por su nombre.
@@ -77,22 +76,7 @@ public class PortalController : Controller
             return NotFound();
         }
 
-        var reservedHorarioIds = _context.CitasMedicas.AsNoTracking()
-            .Where(c => c.IdEstadoCita != 3) // 3=Cancelada
-            .Select(c => c.IdHorarioMedico)
-            .Distinct();
-
-        var hoy = DateOnly.FromDateTime(DateTime.Today);
-        var ahora = TimeOnly.FromDateTime(DateTime.Now);
-
-        var horarios = await _context.HorariosMedicos.AsNoTracking()
-            .Include(h => h.Turno)
-            .Where(h => h.IdMedico == idMedico && h.Estado)
-            .Where(h => h.Fecha > hoy || (h.Fecha == hoy && h.HoraInicio > ahora))
-            .Where(h => !reservedHorarioIds.Contains(h.IdHorarioMedico))
-            .OrderBy(h => h.Fecha)
-            .ThenBy(h => h.HoraInicio)
-            .ToListAsync();
+        var horarios = await _citaService.ObtenerHorariosDisponiblesPortalAsync(idMedico);
 
         ViewBag.Medico = medico;
         return View(horarios);
@@ -220,64 +204,24 @@ public class PortalController : Controller
             }
         }
 
-        if (model.FechaCita != horario.Fecha)
-        {
-            ModelState.AddModelError(nameof(PortalReservarViewModel.FechaCita), "La fecha no coincide con la fecha del horario.");
-        }
-
-        if (model.HoraCita != horario.HoraInicio)
-        {
-            ModelState.AddModelError(nameof(PortalReservarViewModel.HoraCita), "La hora no coincide con el inicio del bloque.");
-        }
-
-        var hoy = DateOnly.FromDateTime(DateTime.Today);
-        var ahora = TimeOnly.FromDateTime(DateTime.Now);
-        if (horario.Fecha < hoy || (horario.Fecha == hoy && horario.HoraInicio <= ahora))
-        {
-            ModelState.AddModelError(string.Empty, "El horario seleccionado ya ha expirado. Por favor, vuelva a buscar horarios disponibles.");
-        }
-
-        var citasEnFecha = await _context.CitasMedicas.AsNoTracking()
-            .CountAsync(c => c.IdHorarioMedico == horario.IdHorarioMedico
-                             && c.FechaCita == model.FechaCita
-                             && c.IdEstadoCita != 3); // 3=Cancelada
-
-        if (citasEnFecha >= 1)
-        {
-            ModelState.AddModelError(string.Empty, "Ese bloque ya está reservado para esa fecha.");
-        }
-
         if (!ModelState.IsValid)
         {
             return View(model);
         }
 
-        var cita = new CitaMedica
+        var resultado = await _citaService.RegistrarCitaPortalAsync(model, pacienteId);
+        if (!resultado.EsExitoso)
         {
-            IdPaciente = pacienteId,
-            IdHorarioMedico = horario.IdHorarioMedico,
-            IdMedico = horario.IdMedico,
-            IdEspecialidad = horario.IdEspecialidad,
-            IdEstadoCita = 1, // Programada
-            FechaCita = model.FechaCita,
-            HoraCita = model.HoraCita,
-            MotivoConsulta = model.MotivoConsulta,
-            Observacion = model.Observacion
-        };
+            if (!string.IsNullOrWhiteSpace(resultado.CampoError))
+                ModelState.AddModelError(resultado.CampoError, resultado.MensajeError!);
+            else
+                ModelState.AddModelError(string.Empty, resultado.MensajeError ?? "No se pudo registrar la cita.");
 
-        _context.CitasMedicas.Add(cita);
-        try
-        {
-            await _context.SaveChangesAsync();
-            await _hub.Clients.Group(CitasHub.GroupForMedico(cita.IdMedico)).SendAsync("citasUpdated");
-            TempData["Success"] = "Cita registrada.";
-            return RedirectToAction(nameof(MisCitas));
-        }
-        catch (DbUpdateException)
-        {
-            TempData["Error"] = "No se pudo registrar. Puede existir un conflicto de horario.";
             return View(model);
         }
+
+        TempData["Success"] = resultado.MensajeExito ?? "Cita registrada.";
+        return RedirectToAction(nameof(MisCitas));
     }
 
     public async Task<IActionResult> MisCitas()
@@ -361,36 +305,14 @@ public class PortalController : Controller
 
         if (pacienteId == 0) return Forbid();
 
-        var cita = await _context.CitasMedicas.FirstOrDefaultAsync(c => c.IdCita == idCita && c.IdPaciente == pacienteId);
-        if (cita is null) return NotFound();
+        var resultado = await _citaService.CancelarCitaPacienteAsync(idCita, pacienteId, User.Identity?.Name);
+        if (resultado.MensajeError == "NOT_FOUND")
+            return NotFound();
 
-        if (cita.IdEstadoCita == 3)
-        {
-            TempData["Error"] = "La cita ya está cancelada.";
-            return RedirectToAction(nameof(MisCitas));
-        }
-
-        cita.IdEstadoCita = 3; // Cancelada
-
-        _context.HistorialCitas.Add(new HistorialCita
-        {
-            IdCita = cita.IdCita,
-            IdEstadoCita = 3,
-            FechaCambio = DateTime.Now,
-            Observacion = "Cancelada por el paciente.",
-            UsuarioAccion = User.Identity?.Name
-        });
-
-        try
-        {
-            await _context.SaveChangesAsync();
-            await _hub.Clients.Group(CitasHub.GroupForMedico(cita.IdMedico)).SendAsync("citasUpdated");
-            TempData["Success"] = "Cita cancelada.";
-        }
-        catch (DbUpdateException)
-        {
-            TempData["Error"] = "No se pudo cancelar la cita.";
-        }
+        if (resultado.EsExitoso)
+            TempData["Success"] = resultado.MensajeExito ?? "Cita cancelada.";
+        else
+            TempData["Error"] = resultado.MensajeError;
 
         return RedirectToAction(nameof(MisCitas));
     }
