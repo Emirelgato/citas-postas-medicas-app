@@ -4,11 +4,7 @@ Aplicación web de gestión de citas para postas médicas y consultorios, desarr
 
 ## Estado actual del proyecto
 
-El sistema ya cuenta con un panel administrativo funcional y módulos CRUD para la gestión de catálogos, agenda médica, pacientes y citas. La aplicación inicia en la pantalla de login y redirige al panel administrativo.
-
-Nota actual:
-
-- El formulario de login ya existe a nivel visual, pero la validación real de credenciales y la gestión de sesión todavía no están implementadas. Hoy el `POST /Auth/Login` redirige directamente al dashboard.
+El sistema cuenta con autenticación por cookies basada en roles (`Administrador`, `Paciente`, `Medico`), paneles diferenciados, capa de servicios de negocio (`ICitaMedicaService` / `CitaMedicaService`), notificaciones en tiempo real con SignalR (`CitasHub`) y suite automatizada de 47 pruebas con xUnit y Moq.
 
 ## Funcionalidades implementadas
 
@@ -26,10 +22,18 @@ Nota actual:
 - Hash de contraseña con SHA-256 al crear o actualizar usuarios.
 - Usuario administrador inicial sembrado en base de datos.
 
-Credenciales iniciales sembradas:
+Credenciales de acceso administrador configuradas para pruebas del sistema:
 
 - Correo: `admin@siscitasweb.local`
-- Contraseña base usada para el hash inicial: `admin123`
+- Contraseña actualizada para entorno de evaluación: `123456` (la semilla inicial `DbSeeder` crea por defecto `admin123`, por lo que si se parte de una base recién creada debe ejecutarse el siguiente script SQL en `SISCitasWeb`):
+
+```sql
+USE [SISCitasWeb];
+GO
+UPDATE Usuario
+SET ClaveHash = '8d969eef6ecad3c29a3a629280e686cf0c3f5d5a86aff3ca12020c923adc6c92'
+WHERE Correo = 'admin@siscitasweb.local';
+```
 
 ### 3. Gestión de pacientes
 
@@ -153,6 +157,7 @@ WebConsultasMedicas/
   Migrations/
   Models/
   Security/
+  Services/
   Views/
   wwwroot/
   Program.cs
@@ -218,14 +223,13 @@ dotnet ef database update --project WebConsultasMedicas/WebConsultasMedicas.cspr
 - Restricción de cupos en horario médico: mayores a 0.
 - Restricciones para evitar conflictos de agenda en citas activas.
 
-## Pendientes o mejoras naturales siguientes
+### Pruebas automatizadas
 
-- Implementar autenticación real y manejo de sesión.
-- Restringir acceso por rol y autorización.
-- Automatizar el registro del historial cuando cambia el estado de una cita.
-- Validar disponibilidad de cupos desde la lógica de aplicación.
-- Agregar búsqueda, filtros y paginación.
-- Incorporar pruebas automatizadas.
+```bash
+dotnet test WebConsultasMedicas.sln
+```
+
+Incluye 47 pruebas unitarias y de integración (`AuthControllerLoginTests`, `AuthControllerRegisterTests`, `CitaMedicaServiceTests`, `CitaMedicaControllerTests`, `PasswordHasherTests`, `PacienteValidationTests`, `UsuarioValidationTests`).
 
 ## Autoría
 
